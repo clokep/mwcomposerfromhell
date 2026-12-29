@@ -172,11 +172,15 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
         expand_templates: bool = True,
         context: ParentContext | None = None,
         open_templates: set[str] | None = None,
+        in_parameter: bool = False,
     ):
         # Whether to render links to unknown articles as red links or normal links.
         self._red_links = red_links
         # Whether to expand transcluded templates.
         self._expand_templates = expand_templates
+        # Whether this is part of a template parameter. These get inserted
+        # somewhere in the template, so they are not wrapped in paragraphs.
+        self._in_parameter = in_parameter
 
         self._pending_lists: list[str] = []
 
@@ -256,7 +260,7 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
             return result
 
         # Paragraphs do not go inside of other elements.
-        if not self._stack:
+        if not self._stack and not self._in_parameter:
             self._stack.append("p")
             self._opened_as_wiki.append(False)
             return "<p>"
@@ -725,9 +729,12 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
         for it, line in enumerate(lines):
             # The first line can only be preformatted if:
             # * It is in the root Wikicode object.
+            # * It is not in a template parameter.
             # * The stack is empty.
             # * There are not any pending lists.
-            if it == 0 and (not in_root or self._stack or self._pending_lists):
+            if it == 0 and (
+                not in_root or self._in_parameter or self._stack or self._pending_lists
+            ):
                 continue
 
             # If the line is purely whitespace (+ a new-line) then it is part
@@ -799,7 +806,7 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
 
                 # If this node isn't nested inside of anything else it might be
                 # wrapped in a paragraph.
-                if not self._stack and in_root:
+                if not self._stack and in_root and not self._in_parameter:
                     # A paragraph with a line break is added for every two
                     # additional newlines.
                     additional_p = max((line_breaks - 2) // 2, 0)
@@ -831,6 +838,32 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
 
         return result
 
+    def _visit_param(
+        self, node: wikicode.Wikicode, ignore_whitespace: bool = False
+    ) -> str:
+        """
+        Render the name, value, or default value of a template parameter.
+
+        A list in a parameter also ends there, so it is kept separate from any
+        lists (and other tags) which are currently open.
+        """
+        # Anything else might continue what is open, e.g. the rows of a table.
+        if not node.filter_tags(matches=lambda tag: tag.wiki_markup in MARKUP_TO_LIST):
+            return self.visit(node, ignore_whitespace=ignore_whitespace)
+
+        composer = WikicodeToHtmlComposer(
+            resolver=self._resolver,
+            red_links=self._red_links,
+            expand_templates=self._expand_templates,
+            context=self._context,
+            open_templates=self._open_templates,
+            in_parameter=True,
+        )
+        result = composer.visit(node, in_root=True, ignore_whitespace=ignore_whitespace)
+        result += composer.close_all()
+        # The newline after the last list item is still part of the parameter.
+        return result + composer._take_buffered_newlines()
+
     def visit_Template(
         self,
         node: nodes.Template,
@@ -853,11 +886,17 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
         # Because each parameter's name and value might include other templates,
         # etc. these need to be rendered in the context of the template call.
         context: list[tuple[str, str, bool]] = []
+        # The rendered parameters as they appear in the template call.
+        call_params: list[str] = []
         for param in node.params:
             # See https://meta.wikimedia.org/wiki/Help:Template#Parameters
             # for information about stripping whitespace around parameters.
-            param_name = self.visit(param.name, ignore_whitespace=True).strip()
-            param_value = self.visit(param.value)
+            param_name = self._visit_param(param.name, ignore_whitespace=True).strip()
+            param_value = self._visit_param(param.value)
+
+            call_params.append(
+                f"{param.name}={param_value}" if param.showkey else param_value
+            )
 
             # Only named parameters strip whitespace around the value.
             if param.showkey:
@@ -929,8 +968,10 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
                 # Remove it from the open templates.
                 self._open_templates.remove(template_name)
 
-                # Otherwise, simply output the template call.
-                return result + self._maybe_open_tag(in_root) + str(node)
+                # Otherwise, simply output the template call (with the parameters
+                # rendered).
+                call = "|".join([str(node.name), *call_params])
+                return result + self._maybe_open_tag(in_root) + "{{" + call + "}}"
         else:
             # Render the template in only the context of its parameters. Note
             # that parameters might shadow each other, but that's OK.
@@ -942,6 +983,7 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
                 expand_templates=self._expand_templates,
                 context=template_context,
                 open_templates=self._open_templates,
+                in_parameter=self._in_parameter,
             )
             result = composer.visit(template, in_root and self._expand_templates)
             # Ensure the stack is closed at the end.
@@ -973,7 +1015,7 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
             # parameter as a string.
             if node.default is not None:
                 # Render the default value.
-                return self.visit(node.default)
+                return self._visit_param(node.default)
 
             else:
                 return str(node)
