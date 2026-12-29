@@ -267,6 +267,15 @@ def test_unknown_list():
     )
 
 
+def test_unknown_in_list():
+    """An unknown template inside of a list gets rendered as is."""
+    content = "{{temp\n|foo\n|key=bar\n}}"
+    wikicode = mwparserfromhell.parse("* " + content + "\n* baz")
+
+    # Render the result.
+    assert compose(wikicode) == "<ul><li> " + content + "</li>\n<li> baz</li></ul>"
+
+
 def test_unknown_list_in_name():
     """A list item with an equals sign in it is the name of a parameter."""
     content = "{{temp|\n* foo = bar\n}} baz"
@@ -307,6 +316,21 @@ def test_list_in_list():
     composer = _get_composer(templates)
     assert composer.compose(wikicode) == (
         "<ul><li> foo <div>\n<ul><li> bar</li></ul>\n</div></li>\n<li> baz</li></ul>"
+    )
+
+
+def test_blank_line_in_list():
+    """A blank line in a parameter does not end the list the template is in."""
+    templates = {"temp": mwparserfromhell.parse("<div>{{{key}}}</div>")}
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("* foo {{temp\n|key=bar\n\n}}\n* baz")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert (
+        composer.compose(wikicode)
+        == "<ul><li> foo <div>bar</div></li>\n<li> baz</li></ul>"
     )
 
 

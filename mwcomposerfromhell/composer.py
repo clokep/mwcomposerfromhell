@@ -845,10 +845,13 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
         Render the name, value, or default value of a template parameter.
 
         A list in a parameter also ends there, so it is kept separate from any
-        lists (and other tags) which are currently open.
+        lists (and other tags) which are currently open. Likewise, a parameter
+        does not end the list which the template is in.
         """
         # Anything else might continue what is open, e.g. the rows of a table.
-        if not node.filter_tags(matches=lambda tag: tag.wiki_markup in MARKUP_TO_LIST):
+        if not self._inside_wiki_list_item() and not node.filter_tags(
+            matches=lambda tag: tag.wiki_markup in MARKUP_TO_LIST
+        ):
             return self.visit(node, ignore_whitespace=ignore_whitespace)
 
         composer = WikicodeToHtmlComposer(
