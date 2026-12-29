@@ -849,8 +849,12 @@ class WikicodeToHtmlComposer(WikiNodeVisitor):
         does not end the list which the template is in.
         """
         # Anything else might continue what is open, e.g. the rows of a table.
-        if not self._inside_wiki_list_item() and not node.filter_tags(
-            matches=lambda tag: tag.wiki_markup in MARKUP_TO_LIST
+        if (
+            not self._inside_wiki_list_item()
+            and not node.filter_templates()
+            and not node.filter_tags(
+                matches=lambda tag: tag.wiki_markup in MARKUP_TO_LIST
+            )
         ):
             return self.visit(node, ignore_whitespace=ignore_whitespace)
 

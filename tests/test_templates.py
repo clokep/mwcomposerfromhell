@@ -305,6 +305,24 @@ def test_list():
     )
 
 
+def test_list_from_template():
+    """A list in a parameter can also come from another template."""
+    templates = {
+        "list": mwparserfromhell.parse("* a\n* b"),
+        "temp": mwparserfromhell.parse("<div>{{{1}}}</div>"),
+    }
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("{{temp|{{list}}}}{{unknown|{{list}}}}")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert composer.compose(wikicode) == (
+        "<div><ul><li> a</li>\n<li> b</li></ul></div>"
+        "<p>{{unknown|<ul><li> a</li>\n<li> b</li></ul>}}</p>"
+    )
+
+
 def test_list_in_list():
     """A list in a parameter is separate from the list the template is in."""
     templates = {"temp": mwparserfromhell.parse("<div>{{{1}}}</div>")}
