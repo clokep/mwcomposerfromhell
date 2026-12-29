@@ -252,3 +252,142 @@ def test_unknown_duplicate():
 
     # Render the result.
     assert compose(wikicode) == "<p>" + content + "</p>"
+
+
+def test_unknown_list():
+    """A list in a parameter of an unknown template stays in that parameter."""
+    content = "{{Navbox\n|list1=\n*[[Article]]\n}}"
+    wikicode = mwparserfromhell.parse(content)
+
+    # Render the result.
+    assert compose(wikicode) == (
+        "<p>{{Navbox\n|list1=\n"
+        '<ul><li><a href="/wiki/Article" title="Article">Article</a></li></ul>\n'
+        "}}</p>"
+    )
+
+
+def test_unknown_in_list():
+    """An unknown template inside of a list gets rendered as is."""
+    content = "{{temp\n|foo\n|key=bar\n}}"
+    wikicode = mwparserfromhell.parse("* " + content + "\n* baz")
+
+    # Render the result.
+    assert compose(wikicode) == "<ul><li> " + content + "</li>\n<li> baz</li></ul>"
+
+
+def test_unknown_list_in_name():
+    """A list item with an equals sign in it is the name of a parameter."""
+    content = "{{temp|\n* foo = bar\n}} baz"
+    wikicode = mwparserfromhell.parse(content)
+
+    # Render the result.
+    assert compose(wikicode) == "<p>" + content + "</p>"
+
+
+def test_list():
+    """Lists in parameters are rendered where the parameter is used."""
+    templates = {
+        "text": mwparserfromhell.parse("b"),
+        "temp": mwparserfromhell.parse("<div>{{{1}}}</div><div>{{{key}}}</div>"),
+    }
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse(
+        "{{temp|\n* a\n* {{text}}\n|key=\n# c\n}}\nfoobar"
+    )
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert composer.compose(wikicode) == (
+        "<div>\n<ul><li> a</li>\n<li> b</li></ul>\n</div>"
+        "<div><ol><li> c</li></ol></div>\n<p>foobar</p>"
+    )
+
+
+def test_list_from_template():
+    """A list in a parameter can also come from another template."""
+    templates = {
+        "list": mwparserfromhell.parse("* a\n* b"),
+        "temp": mwparserfromhell.parse("<div>{{{1}}}</div>"),
+    }
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("{{temp|{{list}}}}{{unknown|{{list}}}}")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert composer.compose(wikicode) == (
+        "<div><ul><li> a</li>\n<li> b</li></ul></div>"
+        "<p>{{unknown|<ul><li> a</li>\n<li> b</li></ul>}}</p>"
+    )
+
+
+def test_list_in_list():
+    """A list in a parameter is separate from the list the template is in."""
+    templates = {"temp": mwparserfromhell.parse("<div>{{{1}}}</div>")}
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("* foo {{temp|\n* bar\n}}\n* baz")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert composer.compose(wikicode) == (
+        "<ul><li> foo <div>\n<ul><li> bar</li></ul>\n</div></li>\n<li> baz</li></ul>"
+    )
+
+
+def test_blank_line_in_list():
+    """A blank line in a parameter does not end the list the template is in."""
+    templates = {"temp": mwparserfromhell.parse("<div>{{{key}}}</div>")}
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("* foo {{temp\n|key=bar\n\n}}\n* baz")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert (
+        composer.compose(wikicode)
+        == "<ul><li> foo <div>bar</div></li>\n<li> baz</li></ul>"
+    )
+
+
+def test_list_with_text():
+    """Text around a list in a parameter does not become a paragraph."""
+    templates = {"temp": mwparserfromhell.parse("<div>{{{key}}}</div>")}
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("{{temp|key= foo\n* bar\n\nbaz}}")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert composer.compose(wikicode) == "<div>foo\n<ul><li> bar\n</li></ul>baz</div>"
+
+
+def test_list_default_arg():
+    """A list can be the default value of an argument."""
+    templates = {"temp": mwparserfromhell.parse("<div>{{{1|\n* a\n* b\n}}}</div>")}
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("{{temp}}")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert (
+        composer.compose(wikicode) == "<div>\n<ul><li> a</li>\n<li> b</li></ul>\n</div>"
+    )
+
+
+def test_table_row():
+    """A table row in a parameter is part of the table the template is in."""
+    templates = {"temp": mwparserfromhell.parse("{{{1}}}")}
+
+    # Parse the main content.
+    wikicode = mwparserfromhell.parse("<table>{{temp|<tr><td>foo</td></tr>}}</table>")
+
+    # Render the result.
+    composer = _get_composer(templates)
+    assert (
+        composer.compose(wikicode)
+        == "<table><tbody><tr><td>foo</td></tr></tbody></table>"
+    )
